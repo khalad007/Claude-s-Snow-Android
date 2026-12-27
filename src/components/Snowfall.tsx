@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Canvas, Path } from "@shopify/react-native-skia";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import {
@@ -12,6 +12,9 @@ import { addSnow, COL, dig, pilePath, smooth, snowTop } from "../snowPile";
 import { getWind } from "../wind";
 import { Ball, Touch, updateBalls } from "../balls";
 import { snowmanPaths } from '../snowman';
+
+import { scheduleOnRN } from 'react-native-worklets';
+import { loadBalls, saveBalls } from '../storage';
 
 export function Snowfall({ scene }: { scene: Scene }) {
   const [initial] = useState(() =>
@@ -47,6 +50,22 @@ export function Snowfall({ scene }: { scene: Scene }) {
     still: 0,
     held: -1,
   });
+    const ready = useSharedValue(false);
+  const sinceSave = useSharedValue(0);
+
+  useEffect(() => {
+    loadBalls().then((saved) => {
+      balls.value = saved;
+      ready.value = true;
+    });
+  }, []);
+
+  const reset = () => {
+    touch.value = { down: false, moved: false, x: 0, y: 0, still: 0, held: -1 };
+    balls.value = [];
+    pile.value = new Array(Math.ceil(scene.width / COL)).fill(0);
+    saveBalls([]);
+  };
 
   useFrameCallback((frame) => {
     const dt = Math.min(33, frame.timeSincePreviousFrame ?? 16) / 1000;
@@ -68,6 +87,12 @@ export function Snowfall({ scene }: { scene: Scene }) {
     }
     smooth(scene, pile.value);
     updateBalls(scene, pile.value, balls.value, touch.value, dt);
+        // save every 3 seconds, after the old snowmen have loaded
+    sinceSave.value += dt;
+    if (ready.value && sinceSave.value > 3) {
+      sinceSave.value = 0;
+      scheduleOnRN(saveBalls, balls.value);
+    }
     time.value += dt;
   });
 
@@ -141,6 +166,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
   });
 
   return (
+    <>
     <GestureDetector gesture={pan}>
       <View style={StyleSheet.absoluteFill} collapsable={false}>
         <Canvas style={{ flex: 1 }}>
@@ -152,7 +178,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
             color="#b8c7e0"
             style="stroke"
             strokeWidth={2}
-          />
+            />
                     <Path path={arms} color="#6b3f2a" style="stroke" strokeWidth={3} strokeCap="round" />
           <Path path={scarf} color="#e07a5f" style="stroke" strokeWidth={6} strokeCap="round" />
           <Path path={eyes} color="#1b1b1b" />
@@ -160,5 +186,18 @@ export function Snowfall({ scene }: { scene: Scene }) {
         </Canvas>
       </View>
     </GestureDetector>
+          <Pressable style={styles.reset} onPress={reset}>
+        <Text style={styles.resetText}>Reset</Text>
+      </Pressable>
+            </>
   );
 }
+
+const styles = StyleSheet.create({
+  reset: {
+    position: 'absolute', bottom: 48, alignSelf: 'center',
+    paddingHorizontal: 24, paddingVertical: 10,
+    borderRadius: 20, backgroundColor: '#e07a5f',
+  },
+  resetText: { color: 'white', fontSize: 16 },
+});
