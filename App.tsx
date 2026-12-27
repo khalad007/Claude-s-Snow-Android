@@ -5,19 +5,20 @@ import { Snowfall } from './src/components/Snowfall';
 import { Stars } from './src/components/Stars';
 import { getScene } from './src/scene';
 import { colors } from './src/theme';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 export default function App() {
   const { width, height } = useWindowDimensions();
   const scene = getScene(width, height);
 
   return (
-    <View style={styles.screen}>
+    <GestureHandlerRootView style={styles.screen}>
       <Stars />
       <House scene={scene} />
       <Snowfall scene={scene} />
       <Text style={styles.title}>✦ Hello, night owl</Text>
       <StatusBar style="light" />
-    </View>
+    </GestureHandlerRootView>
   );
 }
 

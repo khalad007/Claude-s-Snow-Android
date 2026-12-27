@@ -56,3 +56,20 @@ export function pilePath(s: Scene, pile: number[]) {
   }
   return d;
 }
+
+// Remove snow under the finger and return how much was removed
+export function dig(s: Scene, pile: number[], x: number, y: number, radius: number) {
+  'worklet';
+  let taken = 0;
+  const from = Math.max(0, Math.floor((x - radius) / COL));
+  const to = Math.min(pile.length - 1, Math.floor((x + radius) / COL));
+  for (let i = from; i <= to; i++) {
+    const top = surfaceY(s, i * COL + COL / 2) - pile[i];
+    if (y + radius > top) {
+      const cut = Math.min(pile[i], y + radius - top, 6);
+      pile[i] -= cut;
+      taken += cut;
+    }
+  }
+  return taken;
+}
