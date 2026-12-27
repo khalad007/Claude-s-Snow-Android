@@ -10,7 +10,7 @@ import {
 import { Scene } from "../scene";
 import { addSnow, COL, dig, pilePath, smooth, snowTop } from "../snowPile";
 import { getWind } from "../wind";
-import { Ball, Touch, updateBalls } from "../balls";
+import { Ball, nearSnow, dragBall, Touch, updateBalls } from "../balls";
 import { snowmanPaths } from '../snowman';
 
 import { scheduleOnRN } from 'react-native-worklets';
@@ -43,12 +43,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
   const scarf = useDerivedValue(() => parts.value.scarf);
   const arms = useDerivedValue(() => parts.value.arms);
   const touch = useSharedValue<Touch>({
-    down: false,
-    moved: false,
-    x: 0,
-    y: 0,
-    still: 0,
-    held: -1,
+    x: 0, y: 0, held: -1, rolling: false, area: 0,
   });
     const ready = useSharedValue(false);
   const sinceSave = useSharedValue(0);
@@ -61,7 +56,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
   }, []);
 
   const reset = () => {
-    touch.value = { down: false, moved: false, x: 0, y: 0, still: 0, held: -1 };
+    touch.value = { x: 0, y: 0, rolling: false, area: 0, held: -1 };
     balls.value = [];
     pile.value = new Array(Math.ceil(scene.width / COL)).fill(0);
     saveBalls([]);
@@ -104,23 +99,18 @@ export function Snowfall({ scene }: { scene: Scene }) {
         (b) => Math.hypot(b.x - e.x, b.y - e.y) < b.r + 10,
       );
       touch.value = {
-        down: true,
-        moved: false,
-        x: e.x,
-        y: e.y,
-        still: 0,
-        held,
+        x: e.x, y: e.y, held, area: 0,
+        rolling: held < 0 && balls.value.length < 12 &&
+          nearSnow(scene, pile.value, e.x, e.y),
       };
     })
     .onUpdate((e) => {
       const swipe = e.x - lastX.value;
       lastX.value = e.x;
       const t = touch.value;
-      t.x = e.x;
-      t.y = e.y;
-      if (Math.hypot(e.translationX, e.translationY) > 8) t.moved = true;
-      // don't brush while holding a ball or waiting to scoop
-      if (t.held >= 0 || !t.moved) return;
+      if (Math.hypot(e.translationX, e.translationY) <= 8 &&
+          t.area === 0 && t.held < 0) return;
+      if (dragBall(scene, pile.value, balls.value, t, e.x, e.y)) return;
 
       let puffs = Math.min(
         12,
@@ -137,7 +127,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
       }
     })
     .onFinalize(() => {
-      touch.value.down = false;
+      touch.value.rolling = false;
       touch.value.held = -1;
     });
 
