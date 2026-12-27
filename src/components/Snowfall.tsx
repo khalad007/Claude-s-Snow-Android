@@ -11,6 +11,7 @@ import { Scene } from "../scene";
 import { addSnow, COL, dig, pilePath, smooth, snowTop } from "../snowPile";
 import { getWind } from "../wind";
 import { Ball, Touch, updateBalls } from "../balls";
+import { snowmanPaths } from '../snowman';
 
 export function Snowfall({ scene }: { scene: Scene }) {
   const [initial] = useState(() =>
@@ -30,6 +31,14 @@ export function Snowfall({ scene }: { scene: Scene }) {
     new Array(Math.ceil(scene.width / COL)).fill(0),
   );
   const balls = useSharedValue<Ball[]>([]);
+    const parts = useDerivedValue(() => {
+    time.value;
+    return snowmanPaths(balls.value);
+  });
+  const eyes = useDerivedValue(() => parts.value.eyes);
+  const nose = useDerivedValue(() => parts.value.nose);
+  const scarf = useDerivedValue(() => parts.value.scarf);
+  const arms = useDerivedValue(() => parts.value.arms);
   const touch = useSharedValue<Touch>({
     down: false,
     moved: false,
@@ -144,6 +153,10 @@ export function Snowfall({ scene }: { scene: Scene }) {
             style="stroke"
             strokeWidth={2}
           />
+                    <Path path={arms} color="#6b3f2a" style="stroke" strokeWidth={3} strokeCap="round" />
+          <Path path={scarf} color="#e07a5f" style="stroke" strokeWidth={6} strokeCap="round" />
+          <Path path={eyes} color="#1b1b1b" />
+          <Path path={nose} color="#f28c28" />
         </Canvas>
       </View>
     </GestureDetector>
