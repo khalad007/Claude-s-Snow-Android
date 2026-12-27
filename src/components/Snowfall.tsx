@@ -1,11 +1,16 @@
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Canvas, Path } from '@shopify/react-native-skia';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-reanimated';
-import { Scene } from '../scene';
-import { addSnow, COL, dig, pilePath, smooth, snowTop } from '../snowPile';
-import { getWind } from '../wind';
+import { useState } from "react";
+import { StyleSheet, View } from "react-native";
+import { Canvas, Path } from "@shopify/react-native-skia";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import {
+  useDerivedValue,
+  useFrameCallback,
+  useSharedValue,
+} from "react-native-reanimated";
+import { Scene } from "../scene";
+import { addSnow, COL, dig, pilePath, smooth, snowTop } from "../snowPile";
+import { getWind } from "../wind";
+import { Ball, Touch, updateBalls } from "../balls";
 
 export function Snowfall({ scene }: { scene: Scene }) {
   const [initial] = useState(() =>
@@ -16,12 +21,23 @@ export function Snowfall({ scene }: { scene: Scene }) {
       vx: 0,
       vy: 0,
       phase: Math.random() * Math.PI * 2,
-    }))
+    })),
   );
   const flakes = useSharedValue(initial);
   const time = useSharedValue(0);
   const lastX = useSharedValue(0);
-  const pile = useSharedValue<number[]>(new Array(Math.ceil(scene.width / COL)).fill(0));
+  const pile = useSharedValue<number[]>(
+    new Array(Math.ceil(scene.width / COL)).fill(0),
+  );
+  const balls = useSharedValue<Ball[]>([]);
+  const touch = useSharedValue<Touch>({
+    down: false,
+    moved: false,
+    x: 0,
+    y: 0,
+    still: 0,
+    held: -1,
+  });
 
   useFrameCallback((frame) => {
     const dt = Math.min(33, frame.timeSincePreviousFrame ?? 16) / 1000;
@@ -42,6 +58,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
       }
     }
     smooth(scene, pile.value);
+    updateBalls(scene, pile.value, balls.value, touch.value, dt);
     time.value += dt;
   });
 
@@ -49,33 +66,69 @@ export function Snowfall({ scene }: { scene: Scene }) {
     .minDistance(0)
     .onBegin((e) => {
       lastX.value = e.x;
+      const held = balls.value.findIndex(
+        (b) => Math.hypot(b.x - e.x, b.y - e.y) < b.r + 10,
+      );
+      touch.value = {
+        down: true,
+        moved: false,
+        x: e.x,
+        y: e.y,
+        still: 0,
+        held,
+      };
     })
     .onUpdate((e) => {
       const swipe = e.x - lastX.value;
       lastX.value = e.x;
+      const t = touch.value;
+      t.x = e.x;
+      t.y = e.y;
+      if (Math.hypot(e.translationX, e.translationY) > 8) t.moved = true;
+      // don't brush while holding a ball or waiting to scoop
+      if (t.held >= 0 || !t.moved) return;
 
-      let puffs = Math.min(12, Math.floor(dig(scene, pile.value, e.x, e.y, 30) / 3));
+      let puffs = Math.min(
+        12,
+        Math.floor(dig(scene, pile.value, e.x, e.y, 30) / 3),
+      );
       for (const f of flakes.value) {
         if (puffs <= 0) break;
-        if (f.vy < 0) continue; // already flying
+        if (f.vy < 0) continue;
         f.x = e.x + (Math.random() - 0.5) * 40;
         f.y = snowTop(scene, pile.value, f.x) - 6;
         f.vx = swipe * 12 + (Math.random() - 0.5) * 100;
         f.vy = -80 - Math.random() * 180;
         puffs--;
       }
+    })
+    .onFinalize(() => {
+      touch.value.down = false;
+      touch.value.held = -1;
     });
 
   const path = useDerivedValue(() => {
     time.value; // redraw every frame
     return flakes.value
-      .map(({ x, y, r }) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`)
-      .join('');
+      .map(
+        ({ x, y, r }) =>
+          `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`,
+      )
+      .join("");
   });
 
   const snow = useDerivedValue(() => {
     time.value;
     return pilePath(scene, pile.value);
+  });
+  const snowballs = useDerivedValue(() => {
+    time.value;
+    return balls.value
+      .map(
+        ({ x, y, r }) =>
+          `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`,
+      )
+      .join("");
   });
 
   return (
@@ -84,6 +137,13 @@ export function Snowfall({ scene }: { scene: Scene }) {
         <Canvas style={{ flex: 1 }}>
           <Path path={snow} color="#eef4ff" />
           <Path path={path} color="white" />
+          <Path path={snowballs} color="#ffffff" />
+          <Path
+            path={snowballs}
+            color="#b8c7e0"
+            style="stroke"
+            strokeWidth={2}
+          />
         </Canvas>
       </View>
     </GestureDetector>
