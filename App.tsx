@@ -1,27 +1,27 @@
 import { StatusBar } from 'expo-status-bar';
-import { KeyboardAvoidingView, StyleSheet, Text } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { PromptBox } from './src/components/PromptBox';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { House } from './src/components/House';
+import { Snowfall } from './src/components/Snowfall';
 import { Stars } from './src/components/Stars';
+import { getScene } from './src/scene';
 import { colors } from './src/theme';
 
 export default function App() {
+  const { width, height } = useWindowDimensions();
+  const scene = getScene(width, height);
+
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.screen}>
-        <Stars />
-        <KeyboardAvoidingView style={styles.content} behavior="padding">
-          <Text style={styles.title}>✦ Hello, night owl</Text>
-          <PromptBox />
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+    <View style={styles.screen}>
+      <Stars />
+      <House scene={scene} />
+      <Snowfall scene={scene} />
+      <Text style={styles.title}>✦ Hello, night owl</Text>
       <StatusBar style="light" />
-    </SafeAreaProvider>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.sky },
-  content: { flex: 1, justifyContent: 'center', padding: 20, gap: 24 },
-  title: { color: colors.text, fontSize: 30, textAlign: 'center' },
+  title: { color: colors.text, fontSize: 30, textAlign: 'center', marginTop: 100 },
 });
