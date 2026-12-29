@@ -150,4 +150,87 @@ assert.equal(batch[touch.held], selected);
 assert.equal(pieces.length, MAX_PIECES);
 run([], 120);
 assert.equal(pieces.length, 0);
-console.log('Physics and breakage checks passed');
+
+const { ballPaths } = require('../src/ballPaths.ts');
+function pair(radius, offset = 0) {
+  const base = ball(55, 670, 10);
+  const top = ball(55 + offset, 670 - Math.sqrt((radius + 10)**2 - offset**2), radius);
+  return [base, top];
+}
+
+for (const radius of [7, 10, 13.99]) {
+  const stack = pair(radius);
+  run(stack, 360);
+  assert.equal(stack.length, 2);
+  assert(stack.every(b => b.sleeping && !b.squash));
+  assert.equal(pieces.length, 0);
+}
+
+for (const reverse of [true, false]) {
+  const stack = pair(14, 1.5);
+  const [base, top] = stack;
+  const before = ballPaths([base]).body;
+  const startY = top.y;
+  if (reverse) stack.reverse();
+  run(stack, 24);
+  assert.equal(stack.length, 2);
+  assert(base.squash > 0.4 && base.squash < 0.7);
+  assert.notEqual(ballPaths([base]).body, before);
+  assert(top.y > startY && top.r === 14);
+  assert.equal(pieces.length, 0);
+  run(stack, 24);
+  assert.equal(stack.length, 1);
+  assert.equal(stack[0], top);
+  assert(pieces.length > 0);
+  run(stack, 120);
+  assert.equal(top.y, 666);
+  assert.equal(pieces.length, 0);
+}
+
+for (const side of [-1, 1]) {
+  const stack = pair(18, 6 * side);
+  const [base] = stack;
+  run(stack, 2);
+  assert(base.vx * side < -100);
+  run(stack, 60);
+  assert.equal(stack.length, 2);
+  assert.equal(pieces.length, 0);
+}
+
+const fallingStack = pair(18, 6);
+fallingStack[1].y -= 50;
+let peakSpeed = 0;
+run(fallingStack, 80, () => {
+  peakSpeed = Math.max(peakSpeed, -(fallingStack[0].vx ?? 0));
+});
+assert(peakSpeed > 100 && fallingStack.length === 2);
+assert.equal(pieces.length, 0);
+
+const picked = pair(18);
+run(picked, 20);
+assert(picked[0].squash > 0);
+for (let i = 0; i < 120; i++) {
+  advance(s, pile, picked, { held: 1 }, 1 / 120, pieces);
+}
+assert.equal(picked.length, 2);
+assert.equal(picked[0].squash, 0);
+release(picked[1], 0, 0);
+run(picked, 20);
+assert.equal(picked.length, 2);
+run(picked, 30);
+assert.equal(picked.length, 1);
+run(picked, 120);
+
+for (const resume of [true, false]) {
+  const saved = pair(20);
+  if (resume) advance(s, pile, saved, { held: -1 }, 10, pieces);
+  else for (const b of saved) b.restoring = true;
+  run(saved, 600);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].squash, 0);
+  release(saved[1], 0, 0);
+  run(saved, 60);
+  assert.equal(saved.length, 1);
+  run(saved, 120);
+}
+console.log('Physics, breakage and stack weight checks passed');

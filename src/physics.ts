@@ -11,6 +11,10 @@ const CHIP_COUNT = 4;
 const BURST_COUNT = 14;
 export const MAX_PIECES = 48;
 const RESUME_GAP = 0.25;
+export const HEAVY_RATIO = 1.4;
+export const CRUSH_DELAY = 0.38;
+const MAX_COMPRESSION = 0.42;
+const EJECT_SPEED = 230;
 const GRAVITY = 1000;
 const FRICTION = 115;
 const BOUNCE = 0.08;
@@ -84,6 +88,50 @@ function damage(balls: Ball[], t: Touch, pieces: Piece[]) {
       b.r = Math.max(1.5, b.r * CHIP_RADIUS_FACTOR);
       b.sleeping = false;
     }
+  }
+}
+
+// A flattened base stays planted. Lower the contact by the same amount
+// that its top edge moves down in the renderer.
+export function compression(b: Ball) {
+  'worklet';
+  return MAX_COMPRESSION * (b.squash ?? 0);
+}
+
+// Run once per fixed tick after impact damage, never per solver iteration.
+function stackWeight(balls: Ball[], t: Touch, pieces: Piece[]) {
+  'worklet';
+  for (let i = balls.length - 1; i >= 0; i--) {
+    const base = balls[i];
+    let loaded = false;
+    if (i !== t.held && base.supported && !base.restoring) {
+      for (let j = 0; j < balls.length; j++) {
+        const top = balls[j];
+        if (j === t.held || top.y >= base.y || top.restoring || top.weightProtected ||
+            top.r < HEAVY_RATIO * base.r) continue;
+        const dx = top.x - base.x;
+        const dy = base.y - top.y;
+        const sum = top.r + base.r;
+        if (dy < sum * 0.55 || Math.hypot(dx, dy) > sum + EPS) continue;
+        if (Math.abs(dx) <= CENTER_TOLERANCE * base.r) {
+          if (top.supported) loaded = true;
+        } else {
+          // Give a single outward kick, preserving a faster existing roll.
+          const direction = -Math.sign(dx);
+          if ((base.vx ?? 0) * direction < EJECT_SPEED * 0.5) {
+            base.vx = direction * EJECT_SPEED;
+            base.omega = base.vx / base.r;
+            base.sleeping = false;
+          }
+        }
+        break;
+      }
+    }
+    base.squash = loaded ? (base.squash ?? 0) + STEP / CRUSH_DELAY : 0;
+    if (base.squash < 1) continue;
+    scatter(base, pieces, true);
+    balls.splice(i, 1);
+    if (t.held > i) t.held--;
   }
 }
 
@@ -181,7 +229,7 @@ function contact(a: Ball, b: Ball, held: Ball | undefined) {
   // carry a slow ball this way. Keep its actual offset, without snapping.
   if (b.supported && a !== held && Math.abs(dx) <= CENTER_TOLERANCE * b.r &&
       Math.abs((a.vx ?? 0) - (b.vx ?? 0)) < REST_SPEED && a.vy >= b.vy - EPS) {
-    a.y = b.y - Math.sqrt(sum * sum - dx * dx);
+    a.y = b.y - Math.sqrt(sum * sum - dx * dx) + 2 * b.r * compression(b);
     a.vy = b.vy;
     a.vx = b.vx ?? 0;
     a.omega = 0;
@@ -233,7 +281,9 @@ function solve(s: Scene, pile: number[], balls: Ball[], held: Ball | undefined) 
     for (let i = 0; i < balls.length; i++) {
       for (let j = 0; j < i; j++) {
         const a = ordered[i], b = ordered[j];
-        const gap = a.r + b.r;
+        // A packed seat intentionally closes the gap during compression.
+        const lower = a.y <= b.y ? b : a;
+        const gap = a.r + b.r - 2 * lower.r * compression(lower);
         const dx = a.x - b.x, dy = a.y - b.y;
         if (dx*dx + dy*dy < (gap - EPS) * (gap - EPS)) overlap = true;
         if (a.y <= b.y) contact(a, b, held);
@@ -250,6 +300,7 @@ function step(s: Scene, pile: number[], balls: Ball[], held: Ball | undefined) {
   let speed = 0;
   let radius = Infinity;
   for (const b of balls) {
+    if (b.restoring) b.weightProtected = true;
     b.supportChanged = false;
     radius = Math.min(radius, b.r);
     if (b === held) {
@@ -298,7 +349,10 @@ function step(s: Scene, pile: number[], balls: Ball[], held: Ball | undefined) {
 export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elapsed: number, pieces: Piece[]) {
   'worklet';
   if (elapsed > RESUME_GAP) {
-    for (const b of balls) b.restoring = true;
+    for (const b of balls) {
+      b.restoring = true;
+      b.squash = 0;
+    }
   }
   let time = Math.min(elapsed, MAX_STEPS * STEP);
   for (let i = 0; i < MAX_STEPS && time >= STEP; i++) {
@@ -306,6 +360,7 @@ export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elaps
     if (balls.length) {
       step(s, pile, balls, balls[t.held]);
       damage(balls, t, pieces);
+      stackWeight(balls, t, pieces);
     }
     time -= STEP;
   }
@@ -316,6 +371,7 @@ export function release(b: Ball | undefined, vx: number, vy: number) {
   'worklet';
   if (!b) return;
   b.restoring = false;
+  b.weightProtected = false;
   const v = Math.hypot(vx, vy);
   const scale = v < REST_SPEED ? 0 : Math.min(1, MAX_SPEED / v);
   b.vx = vx * scale;

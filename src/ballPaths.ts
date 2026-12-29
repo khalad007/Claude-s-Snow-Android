@@ -1,3 +1,4 @@
+import { compression } from './physics';
 import type { Ball } from './balls';
 
 // Quadratic control points in ball-local coordinates, shared across frames.
@@ -11,11 +12,15 @@ export function ballPaths(balls: Ball[]) {
   'worklet';
   let body = '';
   let marks = '';
-  for (const { x, y, r, angle = 0 } of balls) {
+  for (const ball of balls) {
+    const { x, y, r, angle = 0 } = ball;
+    const flatten = compression(ball);
     const c = r * Math.cos(angle);
     const s = r * Math.sin(angle);
     function point(u: number, v: number) {
-      return `${x + c * u - s * v} ${y + s * u + c * v}`;
+      const px = x + (c * u - s * v) * (1 + flatten * 0.6);
+      const py = y + r * flatten + (s * u + c * v) * (1 - flatten);
+      return `${px} ${py}`;
     }
     for (let i = 0; i <= rim.length; i++) {
       const a = rim[(i + rim.length - 1) % rim.length];
