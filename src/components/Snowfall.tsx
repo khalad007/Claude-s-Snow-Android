@@ -1,4 +1,4 @@
-import { advance, release } from '../physics';
+import { advance, release, type Piece } from '../physics';
 import { ballPaths } from '../ballPaths';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -36,6 +36,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
   const pile = useSharedValue<number[]>(
     new Array(Math.ceil(scene.width / COL)).fill(0),
   );
+  const pieces = useSharedValue<Piece[]>([]);
   const balls = useSharedValue<Ball[]>([]);
     const parts = useDerivedValue(() => {
     time.value;
@@ -61,6 +62,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
   const reset = () => {
     touch.value = { x: 0, y: 0, rolling: false, area: 0, held: -1 };
     balls.value = [];
+    pieces.value = [];
     pile.value = new Array(Math.ceil(scene.width / COL)).fill(0);
     saveBalls([]);
   };
@@ -85,8 +87,8 @@ export function Snowfall({ scene }: { scene: Scene }) {
     }
     smooth(scene, pile.value);
     remainder.value = advance(scene, pile.value, balls.value, touch.value,
-      remainder.value + (frame.timeSincePreviousFrame ?? 16) / 1000);
-        // save every 3 seconds, after the old snowmen have loaded
+      remainder.value + (frame.timeSincePreviousFrame ?? 16) / 1000, pieces.value);
+    // save every 3 seconds, after the old snowmen have loaded
     sinceSave.value += dt;
     if (ready.value && sinceSave.value > 3) {
       sinceSave.value = 0;
@@ -155,6 +157,21 @@ export function Snowfall({ scene }: { scene: Scene }) {
     return ballPaths(balls.value);
   });
   const snowballs = useDerivedValue(() => shapes.value.body);
+  // Batch fragments into four opacity levels, independent of piece count.
+  const debris = useDerivedValue(() => {
+    void time.value;
+    const paths = ['', '', '', ''];
+    for (const { x, y, r, life } of pieces.value) {
+      const level = Math.min(3, Math.floor(life * 10));
+      const size = r * Math.min(1, life * 4);
+      paths[level] += `M${x-size} ${y}l${size*0.7} ${-size} ${size*1.3} ${size*0.6} ${-size*0.4} ${size*1.3}Z`;
+    }
+    return paths;
+  });
+  const faint = useDerivedValue(() => debris.value[0]);
+  const dim = useDerivedValue(() => debris.value[1]);
+  const light = useDerivedValue(() => debris.value[2]);
+  const fresh = useDerivedValue(() => debris.value[3]);
   const marks = useDerivedValue(() => shapes.value.marks);
 
   return (
@@ -176,6 +193,10 @@ export function Snowfall({ scene }: { scene: Scene }) {
           <Path path={scarf} color="#e07a5f" style="stroke" strokeWidth={6} strokeCap="round" />
           <Path path={eyes} color="#1b1b1b" />
           <Path path={nose} color="#f28c28" />
+          <Path path={fresh} color="white" />
+          <Path path={light} color="white" opacity={0.75} />
+          <Path path={dim} color="white" opacity={0.5} />
+          <Path path={faint} color="white" opacity={0.25} />
         </Canvas>
       </View>
     </GestureDetector>

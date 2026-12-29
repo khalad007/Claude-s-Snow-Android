@@ -5,7 +5,8 @@ const KEY = 'snow-night:balls';
 
 export async function loadBalls(): Promise<Ball[]> {
   try {
-    return JSON.parse((await AsyncStorage.getItem(KEY)) ?? '[]');
+    const saved: Ball[] = JSON.parse((await AsyncStorage.getItem(KEY)) ?? '[]');
+    return saved.map(b => ({ ...b, restoring: true }));
   } catch {
     return [];
   }

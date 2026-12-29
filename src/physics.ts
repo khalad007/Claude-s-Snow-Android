@@ -3,6 +3,14 @@ import type { Scene } from './scene';
 import { COL } from './snowPile';
 
 export const CENTER_TOLERANCE = 0.15;
+// Pre-collision speed into the landing surface, in points per second.
+export const CHIP_SPEED = 600;
+export const BURST_SPEED = 1050;
+const CHIP_RADIUS_FACTOR = 0.84;
+const CHIP_COUNT = 4;
+const BURST_COUNT = 14;
+export const MAX_PIECES = 48;
+const RESUME_GAP = 0.25;
 const GRAVITY = 1000;
 const FRICTION = 115;
 const BOUNCE = 0.08;
@@ -12,6 +20,72 @@ const MAX_STEPS = 4;
 const PASSES = 8;
 const REST_SPEED = 18;
 const EPS = 0.001;
+
+export type Piece = {
+  x: number; y: number; vx: number; vy: number; r: number; life: number;
+};
+
+function scatter(b: Ball, pieces: Piece[], burst: boolean) {
+  'worklet';
+  const count = burst ? BURST_COUNT : CHIP_COUNT;
+  const excess = pieces.length + count - MAX_PIECES;
+  if (excess > 0) pieces.splice(0, excess);
+  for (let i = 0; i < count; i++) {
+    const side = 2 * (i + Math.random()) / count - 1;
+    pieces.push({
+      x: b.x + side * b.r,
+      y: b.y + (Math.random() - 0.5) * b.r,
+      vx: side * (burst ? 215 : 125) + (b.vx ?? 0) * 0.15,
+      vy: -(80 + Math.random() * (burst ? 260 : 135)),
+      r: Math.max(1.4, b.r * (burst ? 0.14 : 0.08) * (1 + Math.random())),
+      life: 0.5 + Math.random() * 0.32,
+    });
+  }
+}
+
+function updatePieces(s: Scene, pieces: Piece[]) {
+  'worklet';
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    const p = pieces[i];
+    p.life -= STEP;
+    if (p.life <= 0) {
+      pieces.splice(i, 1);
+      continue;
+    }
+    p.vy += GRAVITY * STEP;
+    p.x += p.vx * STEP;
+    p.y += p.vy * STEP;
+    if (p.y > s.groundY - p.r) {
+      p.y = s.groundY - p.r;
+      p.vy *= -0.18;
+      p.vx *= 0.8;
+    }
+  }
+}
+
+// Apply only the strongest landing per tick, after all solver passes.
+function damage(balls: Ball[], t: Touch, pieces: Piece[]) {
+  'worklet';
+  for (let i = balls.length - 1; i >= 0; i--) {
+    const b = balls[i];
+    const speed = b.impact ?? 0;
+    b.impact = 0;
+    if (b.restoring) {
+      if (b.sleeping) b.restoring = false;
+      continue;
+    }
+    if (i === t.held || speed < CHIP_SPEED) continue;
+    const burst = speed >= BURST_SPEED;
+    scatter(b, pieces, burst);
+    if (burst) {
+      balls.splice(i, 1);
+      if (t.held > i) t.held--;
+    } else {
+      b.r = Math.max(1.5, b.r * CHIP_RADIUS_FACTOR);
+      b.sleeping = false;
+    }
+  }
+}
 
 function clamp(x: number, lo: number, hi: number) {
   'worklet';
@@ -37,6 +111,7 @@ function wall(b: Ball, nx: number, ny: number, depth: number) {
   b.y += ny * depth;
   const speed = (b.vx ?? 0) * nx + b.vy * ny;
   if (speed >= 0) return;
+  if (ny < 0 && -speed >= CHIP_SPEED) b.impact = Math.max(b.impact ?? 0, -speed);
   const impulse = -speed * (speed < -100 ? 1 + BOUNCE : 1);
   b.vx = (b.vx ?? 0) + impulse * nx;
   b.vy += impulse * ny;
@@ -92,6 +167,15 @@ function contact(a: Ball, b: Ball, held: Ball | undefined) {
   if (Math.abs(dx) > sum || Math.abs(dy) > sum + EPS) return;
   const d = Math.hypot(dx, dy);
   if (d > sum + EPS) return;
+
+  // Only the landing ball takes damage. Ignore sideways bumps and
+  // the motion of a lower ball rising into a stationary upper one.
+  if (d > EPS && dy < -0.25 * d && a.vy > 0 && a !== held) {
+    const incoming = -((a.vx ?? 0) * dx + a.vy * dy) / d;
+    const closing = incoming + ((b.vx ?? 0) * dx + b.vy * dy) / d;
+    const landing = Math.min(incoming, closing);
+    if (landing >= CHIP_SPEED) a.impact = Math.max(a.impact ?? 0, landing);
+  }
 
   // Packed snow makes a small flat seat. Only a supported base can
   // carry a slow ball this way. Keep its actual offset, without snapping.
@@ -211,11 +295,18 @@ function step(s: Scene, pile: number[], balls: Ball[], held: Ball | undefined) {
   }
 }
 
-export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elapsed: number) {
+export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elapsed: number, pieces: Piece[]) {
   'worklet';
+  if (elapsed > RESUME_GAP) {
+    for (const b of balls) b.restoring = true;
+  }
   let time = Math.min(elapsed, MAX_STEPS * STEP);
   for (let i = 0; i < MAX_STEPS && time >= STEP; i++) {
-    if (balls.length) step(s, pile, balls, balls[t.held]);
+    if (pieces.length) updatePieces(s, pieces);
+    if (balls.length) {
+      step(s, pile, balls, balls[t.held]);
+      damage(balls, t, pieces);
+    }
     time -= STEP;
   }
   return time;
@@ -224,6 +315,7 @@ export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elaps
 export function release(b: Ball | undefined, vx: number, vy: number) {
   'worklet';
   if (!b) return;
+  b.restoring = false;
   const v = Math.hypot(vx, vy);
   const scale = v < REST_SPEED ? 0 : Math.min(1, MAX_SPEED / v);
   b.vx = vx * scale;
