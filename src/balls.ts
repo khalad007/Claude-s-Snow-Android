@@ -1,7 +1,8 @@
 import { Scene, surfaceY } from './scene';
 import { COL, snowTop } from './snowPile';
 
-export type Ball = { x: number; y: number; r: number; vy: number };
+// Older saves have no angle.
+export type Ball = { x: number; y: number; r: number; vy: number; angle?: number };
 export type Touch = {
   x: number; y: number; held: number; rolling: boolean; area: number;
 };
@@ -39,13 +40,17 @@ export function roll(s: Scene, pile: number[], balls: Ball[], t: Touch, x: numbe
   t.y = y;
   const r = Math.sqrt(area / Math.PI);
   const top = snowTop(s, pile, x);
+  // Use the mean radius during growth and the distance along the roof slope.
+  const slope = surfaceY(s, x) === s.groundY ? 0 : s.roofH / (s.houseW / 2 + s.overhang);
+  const travel = (x - from) * Math.hypot(1, slope);
   if (b) {
+    b.angle = (b.angle ?? 0) + 2 * travel / (b.r + r);
     b.r = r;
     b.x = x;
     b.y = top - r * 0.8;
   } else if (r >= 3) {
     t.held = balls.length;
-    balls.push({ x, y: top - r * 0.8, r, vy: 0 });
+    balls.push({ x, y: top - r * 0.8, r, vy: 0, angle: travel / r });
   }
 }
 

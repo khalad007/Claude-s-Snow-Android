@@ -1,3 +1,4 @@
+import { ballPaths } from '../ballPaths';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Canvas, Path } from "@shopify/react-native-skia";
@@ -145,15 +146,12 @@ export function Snowfall({ scene }: { scene: Scene }) {
     time.value;
     return pilePath(scene, pile.value);
   });
-  const snowballs = useDerivedValue(() => {
+  const shapes = useDerivedValue(() => {
     time.value;
-    return balls.value
-      .map(
-        ({ x, y, r }) =>
-          `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`,
-      )
-      .join("");
+    return ballPaths(balls.value);
   });
+  const snowballs = useDerivedValue(() => shapes.value.body);
+  const marks = useDerivedValue(() => shapes.value.marks);
 
   return (
     <>
@@ -163,6 +161,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
           <Path path={snow} color="#eef4ff" />
           <Path path={path} color="white" />
           <Path path={snowballs} color="#ffffff" />
+          <Path path={marks} color="#b6cce4" />
           <Path
             path={snowballs}
             color="#b8c7e0"
