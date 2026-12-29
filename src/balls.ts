@@ -5,6 +5,7 @@ import { COL, snowTop } from './snowPile';
 // Older saves have no angle.
 export type Ball = {
   x: number; y: number; r: number; vy: number; angle?: number; vx?: number; omega?: number;
+  face?: boolean; stillTime?: number; columnSize?: number; level?: number; inColumn?: boolean;
   squash?: number; weightProtected?: boolean;
   impact?: number; restoring?: boolean;
   sleeping?: boolean; supported?: boolean; restX?: number; restY?: number;

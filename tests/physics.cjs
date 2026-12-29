@@ -233,4 +233,91 @@ for (const resume of [true, false]) {
   assert.equal(saved.length, 1);
   run(saved, 120);
 }
-console.log('Physics, breakage and stack weight checks passed');
+
+const { snowmanPaths, updateSnowmen } = require('../src/snowman.ts');
+const { CENTER_TOLERANCE } = require('../src/physics.ts');
+const blank = { eyes: '', nose: '', scarf: '', arms: '' };
+function column(radii) {
+  let y = s.groundY;
+  return radii.map(r => {
+    const b = ball(45, y - r, r);
+    y -= r * 2;
+    return b;
+  });
+}
+
+for (const radii of [[14, 14], [20, 14, 10]]) {
+  const stack = column(radii);
+  const head = stack.at(-1);
+  stack.reverse();
+  run(stack, 95);
+  assert.deepEqual(snowmanPaths(stack), blank);
+  run(stack, 1);
+  const paths = snowmanPaths(stack);
+  assert(Object.values(paths).every(path => path && !/NaN|undefined/.test(path)));
+  assert.equal(stack.filter(b => b.face).length, 1);
+  assert(head.face);
+  assert.equal(ballPaths([head]).marks, '');
+  head.angle = Math.PI;
+  assert.deepEqual(snowmanPaths(stack), paths);
+
+  // Minor jitter and a temporary support change do not erase the face.
+  head.x += 0.4;
+  head.supported = false;
+  head.vx = 6;
+  updateSnowmen(stack, -1, 1 / 120, CENTER_TOLERANCE);
+  assert(head.face);
+  assert.notEqual(snowmanPaths(stack).eyes, paths.eyes);
+  head.x -= 0.4;
+  head.vx = 0;
+  run(stack, 4);
+  assert(head.face);
+
+  const saved = stack.map(({ x, y, r, angle }) =>
+    ({ x, y: y - 40, r, angle, vy: 0, restoring: true }));
+  run(saved, 240);
+  assert(saved[0].face);
+  assert.equal(saved.length, radii.length);
+  for (let held = 0; held < stack.length; held++) {
+    updateSnowmen(stack, held, 0, CENTER_TOLERANCE);
+    assert.deepEqual(snowmanPaths(stack), blank);
+    assert(ballPaths([head]).marks);
+    run(stack, 95);
+    assert(!head.face);
+    run(stack, 1);
+    assert(head.face);
+  }
+  head.vx = 150;
+  run(stack, 1);
+  assert.deepEqual(snowmanPaths(stack), blank);
+}
+
+for (const radii of [[12], [10, 11], [14, 10, 11], [16, 14, 12, 10]]) {
+  const invalid = column(radii);
+  run(invalid, 240);
+  assert.deepEqual(snowmanPaths(invalid), blank);
+}
+const shrinking = column([20, 15, 10]);
+run(shrinking, 120);
+assert(shrinking[2].face);
+shrinking[1].squash = 0.1;
+updateSnowmen(shrinking, -1, 1 / 120, CENTER_TOLERANCE);
+assert.deepEqual(snowmanPaths(shrinking), blank);
+shrinking[1].squash = 0;
+run(shrinking, 120);
+assert(shrinking[2].face);
+release(shrinking[2], 0, 1600);
+run(shrinking, 1);
+assert.equal(shrinking.length, 2);
+assert.deepEqual(snowmanPaths(shrinking), blank);
+run(shrinking, 100);
+assert(shrinking[1].face);
+const offsetStack = column([20, 15, 10]);
+offsetStack[1].x += 2;
+offsetStack[2].x += 4;
+run(offsetStack, 120);
+assert(offsetStack[2].face);
+const reloaded = offsetStack.map(({ x, y, r }) => ({ x, y: y - 40, r, vy: 0, restoring: true }));
+run(reloaded, 240);
+assert(reloaded[2].face);
+console.log('Physics, breakage, stack weight and snowman checks passed');

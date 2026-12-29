@@ -29,6 +29,7 @@ export function ballPaths(balls: Ball[]) {
       body += i === 0 ? `M${mid}` : `Q${point(a[0], a[1])} ${mid}`;
     }
     body += 'Z';
+    if (ball.face) continue;
     // A curved patch and two small flecks make rotation readable on white snow.
     marks += `M${point(-0.73, 0.06)}Q${point(-0.68, 0.64)} ${point(-0.13, 0.71)}Q${point(-0.51, 0.43)} ${point(-0.73, 0.06)}Z`;
     for (const [u, v, size] of [[0.43, -0.4, 0.105], [0.23, -0.56, 0.06]]) {

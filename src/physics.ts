@@ -1,3 +1,4 @@
+import { updateSnowmen } from './snowman';
 import type { Ball, Touch } from './balls';
 import type { Scene } from './scene';
 import { COL } from './snowPile';
@@ -160,7 +161,9 @@ function wall(b: Ball, nx: number, ny: number, depth: number) {
   const speed = (b.vx ?? 0) * nx + b.vy * ny;
   if (speed >= 0) return;
   if (ny < 0 && -speed >= CHIP_SPEED) b.impact = Math.max(b.impact ?? 0, -speed);
-  const impulse = -speed * (speed < -100 ? 1 + BOUNCE : 1);
+  // The pile resets on load. Let a saved stack land as a unit without
+  // bouncing its base into the slightly offset balls above it.
+  const impulse = -speed * (speed < -100 && !b.restoring ? 1 + BOUNCE : 1);
   b.vx = (b.vx ?? 0) + impulse * nx;
   b.vy += impulse * ny;
 }
@@ -361,6 +364,7 @@ export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elaps
       step(s, pile, balls, balls[t.held]);
       damage(balls, t, pieces);
       stackWeight(balls, t, pieces);
+      updateSnowmen(balls, t.held, STEP, CENTER_TOLERANCE);
     }
     time -= STEP;
   }

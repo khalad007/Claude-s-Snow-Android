@@ -1,4 +1,4 @@
-import { advance, release, type Piece } from '../physics';
+import { advance, release, CENTER_TOLERANCE, type Piece } from '../physics';
 import { ballPaths } from '../ballPaths';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +13,7 @@ import { Scene } from "../scene";
 import { addSnow, COL, dig, pilePath, smooth, snowTop } from "../snowPile";
 import { getWind } from "../wind";
 import { Ball, nearSnow, dragBall, Touch } from "../balls";
-import { snowmanPaths } from '../snowman';
+import { snowmanPaths, updateSnowmen } from '../snowman';
 
 import { scheduleOnRN } from 'react-native-worklets';
 import { loadBalls, saveBalls } from '../storage';
@@ -38,7 +38,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
   );
   const pieces = useSharedValue<Piece[]>([]);
   const balls = useSharedValue<Ball[]>([]);
-    const parts = useDerivedValue(() => {
+  const parts = useDerivedValue(() => {
     time.value;
     return snowmanPaths(balls.value);
   });
@@ -104,6 +104,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
       const held = balls.value.findIndex(
         (b) => Math.hypot(b.x - e.x, b.y - e.y) < b.r + 10,
       );
+      if (held >= 0) updateSnowmen(balls.value, held, 0, CENTER_TOLERANCE);
       touch.value = {
         x: e.x, y: e.y, held, area: 0,
         rolling: held < 0 && balls.value.length < 12 &&
@@ -181,6 +182,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
         <Canvas style={{ flex: 1 }}>
           <Path path={snow} color="#eef4ff" />
           <Path path={path} color="white" />
+          <Path path={arms} color="#6b3f2a" />
           <Path path={snowballs} color="#ffffff" />
           <Path path={marks} color="#b6cce4" />
           <Path
@@ -189,8 +191,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
             style="stroke"
             strokeWidth={2}
             />
-                    <Path path={arms} color="#6b3f2a" style="stroke" strokeWidth={3} strokeCap="round" />
-          <Path path={scarf} color="#e07a5f" style="stroke" strokeWidth={6} strokeCap="round" />
+          <Path path={scarf} color="#ed681e" />
           <Path path={eyes} color="#1b1b1b" />
           <Path path={nose} color="#f28c28" />
           <Path path={fresh} color="white" />
