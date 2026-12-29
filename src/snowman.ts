@@ -2,7 +2,7 @@ import { Ball } from './balls';
 
 function isOn(a: Ball, b: Ball) {
   'worklet';
-  return b.y > a.y && Math.abs(a.x - b.x) < b.r * 0.8 && b.y - a.y <= (a.r + b.r) * 0.85 + 2;
+  return b.y > a.y && Math.abs(a.x - b.x) < b.r * 0.8 && b.y - a.y <= a.r + b.r + 2;
 }
 
 export function snowmanPaths(balls: Ball[]) {

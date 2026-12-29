@@ -1,0 +1,258 @@
+import type { Ball, Touch } from './balls';
+import type { Scene } from './scene';
+import { COL } from './snowPile';
+
+export const CENTER_TOLERANCE = 0.15;
+const GRAVITY = 1000;
+const FRICTION = 115;
+const BOUNCE = 0.08;
+const MAX_SPEED = 2400;
+const STEP = 1 / 120;
+const MAX_STEPS = 4;
+const PASSES = 8;
+const REST_SPEED = 18;
+const EPS = 0.001;
+
+function clamp(x: number, lo: number, hi: number) {
+  'worklet';
+  return Math.max(lo, Math.min(hi, x));
+}
+
+function ground(s: Scene, pile: number[], b: Ball) {
+  'worklet';
+  let floor = s.groundY - b.r;
+  const half = s.houseW / 2 + s.overhang;
+  const start = Math.max(0, Math.floor((b.x - b.r) / COL));
+  for (let i = start; i < pile.length && i * COL <= b.x + b.r; i++) {
+    if (!pile[i] || Math.abs((i + 0.5) * COL - s.width / 2) < half) continue;
+    const dx = b.x - clamp(b.x, i * COL, (i + 1) * COL);
+    floor = Math.min(floor, s.groundY - pile[i] - Math.sqrt(Math.max(0, b.r*b.r - dx*dx)));
+  }
+  return floor;
+}
+
+function wall(b: Ball, nx: number, ny: number, depth: number) {
+  'worklet';
+  b.x += nx * depth;
+  b.y += ny * depth;
+  const speed = (b.vx ?? 0) * nx + b.vy * ny;
+  if (speed >= 0) return;
+  const impulse = -speed * (speed < -100 ? 1 + BOUNCE : 1);
+  b.vx = (b.vx ?? 0) + impulse * nx;
+  b.vy += impulse * ny;
+}
+
+// Closest point on each finite roof segment, including ridge and eave caps.
+// Snow extends the top only. A ball below the roof can travel under it.
+function roof(s: Scene, pile: number[], b: Ball) {
+  'worklet';
+  const half = s.houseW / 2 + s.overhang;
+  const dx = b.x - s.width / 2;
+  const dy = b.y - (s.eaveY - s.roofH);
+  if (Math.abs(dx) > half + b.r || dy > s.roofH + b.r || dy < -b.r - 18) return;
+  const length = Math.hypot(half, s.roofH);
+  const side = dx < 0 ? -1 : 1;
+  const ux = side * half / length;
+  const uy = s.roofH / length;
+  const along = clamp(dx * ux + dy * uy, 0, length);
+  const x = dx - ux * along;
+  const y = dy - uy * along;
+  const dist = Math.hypot(x, y);
+  const above = x * uy * side - y * Math.abs(ux) >= 0;
+  const i = Math.floor((s.width / 2 + ux * along) / COL);
+  const snow = Math.abs((i + 0.5) * COL - s.width / 2) < half ? pile[i] ?? 0 : 0;
+  const limit = b.r + (above ? snow * Math.abs(ux) : 0);
+  if (dist > limit + EPS) return;
+  const nx = dist > EPS ? x / dist : side * uy;
+  const ny = dist > EPS ? y / dist : -Math.abs(ux);
+  wall(b, nx, ny, Math.max(0, limit - dist));
+  if (ny < 0) b.omega = ((b.vx ?? 0) * -ny + b.vy * nx) / b.r;
+}
+
+function terrain(s: Scene, pile: number[], b: Ball) {
+  'worklet';
+  roof(s, pile, b);
+  if (b.x < b.r) wall(b, 1, 0, b.r - b.x);
+  if (b.x > s.width - b.r) wall(b, -1, 0, b.x + b.r - s.width);
+  if (b.y < b.r) wall(b, 0, 1, b.r - b.y);
+  if (b.y >= s.groundY - 60 - b.r) {
+    const floor = ground(s, pile, b);
+    if (b.y >= floor - EPS) {
+      wall(b, 0, -1, Math.max(0, b.y - floor));
+      b.supported = Math.abs(b.vy) < REST_SPEED;
+    }
+  }
+}
+
+function contact(a: Ball, b: Ball, held: Ball | undefined) {
+  'worklet';
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const sum = a.r + b.r;
+  if (Math.abs(dx) > sum || Math.abs(dy) > sum + EPS) return;
+  const d = Math.hypot(dx, dy);
+  if (d > sum + EPS) return;
+
+  // Packed snow makes a small flat seat. Only a supported base can
+  // carry a slow ball this way. Keep its actual offset, without snapping.
+  if (b.supported && a !== held && Math.abs(dx) <= CENTER_TOLERANCE * b.r &&
+      Math.abs((a.vx ?? 0) - (b.vx ?? 0)) < REST_SPEED && a.vy >= b.vy - EPS) {
+    a.y = b.y - Math.sqrt(sum * sum - dx * dx);
+    a.vy = b.vy;
+    a.vx = b.vx ?? 0;
+    a.omega = 0;
+    if (a.supportX !== b.x || a.supportY !== b.y || a.supportR !== b.r) {
+      a.sleeping = false;
+      a.supportX = b.x;
+      a.supportY = b.y;
+      a.supportR = b.r;
+      a.supportChanged = true;
+    }
+    a.supported = true;
+    return;
+  }
+  const nx = d ? dx / d : 0;
+  const ny = d ? dy / d : -1;
+  const wa = a === held ? 0 : b === held ? 1 : b.r*b.r / (a.r*a.r + b.r*b.r);
+  const wb = 1 - wa;
+  const depth = Math.max(0, sum - d);
+  a.x += nx * depth * wa;
+  a.y += ny * depth * wa;
+  b.x -= nx * depth * wb;
+  b.y -= ny * depth * wb;
+  const speed = ((a.vx ?? 0) - (b.vx ?? 0)) * nx + (a.vy - b.vy) * ny;
+  if (speed >= 0) return;
+  const impulse = -speed * (speed < -100 ? 1 + BOUNCE : 1);
+  a.vx = (a.vx ?? 0) + nx * impulse * wa;
+  a.vy += ny * impulse * wa;
+  b.vx = (b.vx ?? 0) - nx * impulse * wb;
+  b.vy -= ny * impulse * wb;
+  if (ny < -0.2 && a !== held) a.omega = ((a.vx - b.vx) * -ny + (a.vy - b.vy) * nx) / a.r;
+}
+
+function solve(s: Scene, pile: number[], balls: Ball[], held: Ball | undefined) {
+  'worklet';
+  if (balls.length === 1) {
+    balls[0].supported = false;
+    terrain(s, pile, balls[0]);
+    return;
+  }
+  // Resolve supports bottom-up without changing gesture indices.
+  const ordered = balls.slice().sort((a, b) => b.y - a.y);
+  for (let pass = 0; pass < PASSES; pass++) {
+    for (const b of balls) {
+      b.supported = false;
+      terrain(s, pile, b);
+    }
+    if (held) held.supported = true;
+    let overlap = false;
+    for (let i = 0; i < balls.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const a = ordered[i], b = ordered[j];
+        const gap = a.r + b.r;
+        const dx = a.x - b.x, dy = a.y - b.y;
+        if (dx*dx + dy*dy < (gap - EPS) * (gap - EPS)) overlap = true;
+        if (a.y <= b.y) contact(a, b, held);
+        else contact(b, a, held);
+      }
+    }
+    if (!overlap) break;
+  }
+  for (const b of balls) terrain(s, pile, b);
+}
+
+function step(s: Scene, pile: number[], balls: Ball[], held: Ball | undefined) {
+  'worklet';
+  let speed = 0;
+  let radius = Infinity;
+  for (const b of balls) {
+    b.supportChanged = false;
+    radius = Math.min(radius, b.r);
+    if (b === held) {
+      b.vx = b.vy = b.omega = 0;
+      b.sleeping = false;
+      continue;
+    }
+    // Revalidate support even while sleeping. A changed contact wakes
+    // the ball on this tick; a removed support restores gravity next tick.
+    if (b.sleeping) {
+      b.restX = b.x;
+      b.restY = b.y;
+    } else {
+      b.vy += GRAVITY * STEP;
+    }
+    const v = Math.hypot(b.vx ?? 0, b.vy);
+    if (v > MAX_SPEED) {
+      b.vx = (b.vx ?? 0) * MAX_SPEED / v;
+      b.vy *= MAX_SPEED / v;
+    }
+    speed = Math.max(speed, Math.min(v, MAX_SPEED));
+  }
+  const slices = Math.max(1, Math.ceil(speed * STEP / Math.max(1.5, radius * 0.5)));
+  const dt = STEP / slices;
+  for (let k = 0; k < slices; k++) {
+    for (const b of balls) {
+      if (b === held || b.sleeping) continue;
+      b.x += (b.vx ?? 0) * dt;
+      b.y += b.vy * dt;
+    }
+    solve(s, pile, balls, held);
+    for (const b of balls) {
+      if (b === held) continue;
+      if (b.supported) {
+        const vx = b.vx ?? 0;
+        b.vx = Math.sign(vx) * Math.max(0, Math.abs(vx) - FRICTION * dt);
+        b.omega = b.vx / b.r;
+      }
+      b.sleeping = !b.supportChanged && !!b.supported && !b.vx && !b.vy &&
+        (!b.sleeping || (b.restX === b.x && b.restY === b.y));
+      b.angle = (b.angle ?? 0) + (b.omega ?? 0) * dt;
+    }
+  }
+}
+
+export function advance(s: Scene, pile: number[], balls: Ball[], t: Touch, elapsed: number) {
+  'worklet';
+  let time = Math.min(elapsed, MAX_STEPS * STEP);
+  for (let i = 0; i < MAX_STEPS && time >= STEP; i++) {
+    if (balls.length) step(s, pile, balls, balls[t.held]);
+    time -= STEP;
+  }
+  return time;
+}
+
+export function release(b: Ball | undefined, vx: number, vy: number) {
+  'worklet';
+  if (!b) return;
+  const v = Math.hypot(vx, vy);
+  const scale = v < REST_SPEED ? 0 : Math.min(1, MAX_SPEED / v);
+  b.vx = vx * scale;
+  b.vy = vy * scale;
+  b.omega = b.vx / b.r;
+  b.sleeping = false;
+}
+
+// Sweep the held circle as well, including between widely spaced touch events.
+export function moveHeld(s: Scene, pile: number[], balls: Ball[], b: Ball, x: number, y: number) {
+  'worklet';
+  const dx = clamp(x, b.r, s.width - b.r) - b.x;
+  const dy = clamp(y, b.r, s.groundY - b.r) - b.y;
+  const count = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (b.r * 0.5)));
+  b.vx = b.vy = b.omega = 0;
+  b.sleeping = false;
+  for (let i = 0; i < count; i++) {
+    b.x += dx / count;
+    b.y += dy / count;
+    terrain(s, pile, b);
+    for (const o of balls) {
+      if (o === b) continue;
+      const gap = Math.hypot(b.x - o.x, b.y - o.y);
+      if (gap < b.r + o.r) {
+        const scale = (b.r + o.r) / (gap || 1);
+        b.x = o.x + (b.x - o.x) * scale;
+        b.y = o.y + (b.y - o.y) * scale;
+      }
+    }
+    terrain(s, pile, b);
+  }
+}

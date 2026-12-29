@@ -12,5 +12,7 @@ export async function loadBalls(): Promise<Ball[]> {
 }
 
 export function saveBalls(balls: Ball[]) {
-  AsyncStorage.setItem(KEY, JSON.stringify(balls)).catch(console.warn);
+  // Rebuild contacts and sleep state against the current pile after loading.
+  const saved = balls.map(({ x, y, r, angle, vx, vy, omega }) => ({ x, y, r, angle, vx, vy, omega }));
+  AsyncStorage.setItem(KEY, JSON.stringify(saved)).catch(console.warn);
 }

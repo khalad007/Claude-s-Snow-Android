@@ -1,3 +1,4 @@
+import { advance, release } from '../physics';
 import { ballPaths } from '../ballPaths';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -11,7 +12,7 @@ import {
 import { Scene } from "../scene";
 import { addSnow, COL, dig, pilePath, smooth, snowTop } from "../snowPile";
 import { getWind } from "../wind";
-import { Ball, nearSnow, dragBall, Touch, updateBalls } from "../balls";
+import { Ball, nearSnow, dragBall, Touch } from "../balls";
 import { snowmanPaths } from '../snowman';
 
 import { scheduleOnRN } from 'react-native-worklets';
@@ -29,6 +30,7 @@ export function Snowfall({ scene }: { scene: Scene }) {
     })),
   );
   const flakes = useSharedValue(initial);
+  const remainder = useSharedValue(0);
   const time = useSharedValue(0);
   const lastX = useSharedValue(0);
   const pile = useSharedValue<number[]>(
@@ -82,7 +84,8 @@ export function Snowfall({ scene }: { scene: Scene }) {
       }
     }
     smooth(scene, pile.value);
-    updateBalls(scene, pile.value, balls.value, touch.value, dt);
+    remainder.value = advance(scene, pile.value, balls.value, touch.value,
+      remainder.value + (frame.timeSincePreviousFrame ?? 16) / 1000);
         // save every 3 seconds, after the old snowmen have loaded
     sinceSave.value += dt;
     if (ready.value && sinceSave.value > 3) {
@@ -127,7 +130,8 @@ export function Snowfall({ scene }: { scene: Scene }) {
         puffs--;
       }
     })
-    .onFinalize(() => {
+    .onFinalize((e, success) => {
+      release(balls.value[touch.value.held], success ? e.velocityX : 0, success ? e.velocityY : 0);
       touch.value.rolling = false;
       touch.value.held = -1;
     });
